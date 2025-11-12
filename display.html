@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Coffee Shop - Barista Display</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        [v-cloak] { display: none; }
+        /* Custom scrollbar */
+        .order-list::-webkit-scrollbar {
+            width: 8px;
+        }
+        .order-list::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 10px;
+        }
+        .order-list::-webkit-scrollbar-thumb {
+            background: #bdbdbd;
+            border-radius: 10px;
+        }
+        .order-list::-webkit-scrollbar-thumb:hover {
+            background: #888;
+        }
+    </style>
+</head>
+<body class="bg-gray-800 text-white min-h-screen">
+
+    <div id="app" v-cloak class="p-8">
+        <header class="mb-8">
+            <h1 class="text-4xl font-bold text-center text-yellow-300">Barista Order Display</h1>
+        </header>
+
+        <div v-if="!authReady" class="flex justify-center items-center h-64">
+             <p class="text-xl text-gray-400">Connecting to order system...</p>
+        </div>
+
+        <div v-else-if="loading" class="flex justify-center items-center h-64">
+             <p class="text-xl text-gray-400">Loading new orders...</p>
+        </div>
+
+        <div v-else-if="newOrders.length === 0" class="flex justify-center items-center h-64">
+            <p class="text-2xl text-gray-500">No new orders. All caught up!</p>
+        </div>
+
+        <main v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 order-list max-h-[80vh] overflow-y-auto pr-2">
+            <!-- Order Cards -->
+            <div v-for="order in newOrders" :key="order.id" class="bg-gray-700 rounded-lg shadow-xl p-6 flex flex-col justify-between">
+                <div>
+                    <div class="flex justify-between items-baseline mb-4 border-b border-gray-600 pb-3">
+                        <h2 class="text-3xl font-bold text-white">Table: {{ order.tableNumber }}</h2>
+                        <span class="text-sm text-gray-400">from {{ order.serverName }}</span>
+                    </div>
+                    <ul class="space-y-3 mb-6">
+                        <li v-for="(item, index) in order.items" :key="index" class="text-lg">
+                            <p class="font-semibold text-yellow-200">{{ item.name }}</p>
+                            <p v-if="item.milk" class="text-sm text-gray-300 ml-4">&ndash; {{ item.milk }}</p>
+                        </li>
+                    </ul>
+                </div>
+                <button @click="completeOrder(order.id)" class="w-full bg-green-600 text-white py-3 px-4 rounded-lg font-semibold hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-opacity-50 transition duration-200">
+                    Complete Order
+                </button>
+            </div>
+        </main>
+
+        <!-- Message Modal -->
+        <div v-if="message" class="fixed bottom-5 left-1/2 -translate-x-1/2 bg-gray-900 text-white py-3 px-6 rounded-lg shadow-lg z-50">
+            <p>{{ message }}</p>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/vue@3"></script>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, setPersistence, inMemoryPersistence, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, onSnapshot, query, where, doc, updateDoc, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- Firebase Config ---
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        
+        // --- Firebase Services ---
+        let app, auth, db;
+        let unsubscribeOrders = null; // To store the onSnapshot listener
+
+        try {
+            app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
+            setLogLevel('Debug');
+            await setPersistence(auth, inMemoryPersistence);
+        } catch (e) {
+            console.error("Firebase initialization error:", e);
+        }
+
+        const ordersCollectionPath = `/artifacts/${appId}/public/data/orders`;
+
+        Vue.createApp({
+            data() {
+                return {
+                    newOrders: [],
+                    loading: true,
+                    authReady: false,
+                    message: '',
+                    userId: null,
+                };
+            },
+            async mounted() {
+                await this.handleAuth();
+            },
+            methods: {
+                async handleAuth() {
+                    if (!auth) {
+                        this.showMessage("Firebase auth not initialized.");
+                        return;
+                    }
+
+                    onAuthStateChanged(auth, async (user) => {
+                        if (user) {
+                            this.userId = user.uid;
+                            console.log("Authenticated User ID:", this.userId);
+                            this.authReady = true;
+                            this.listenForOrders();
+                        } else if (!this.authReady) {
+                            // Only attempt sign-in if auth state isn't already set
+                            try {
+                                if (initialAuthToken) {
+                                    await signInWithCustomToken(auth, initialAuthToken);
+                                } else {
+                                    await signInAnonymously(auth);
+                                }
+                                // The onAuthStateChanged listener will fire again with the new user
+                            } catch (error) {
+                                console.error("Authentication Error:", error);
+                                this.showMessage("Authentication failed. Please refresh.");
+                            }
+                        }
+                    });
+                },
+                listenForOrders() {
+                    if (unsubscribeOrders) {
+                        unsubscribeOrders(); // Unsubscribe from previous listener if it exists
+                    }
+                    if (!db || !this.authReady) {
+                        console.log("Firestore not ready or auth not complete, skipping listener.");
+                        return;
+                    }
+
+                    this.loading = true;
+                    console.log("Setting up snapshot listener for:", ordersCollectionPath);
+                    
+                    try {
+                        const q = query(collection(db, ordersCollectionPath), where("status", "==", "new"));
+                        
+                        unsubscribeOrders = onSnapshot(q, (snapshot) => {
+                            const orders = [];
+                            snapshot.forEach((doc) => {
+                                orders.push({ id: doc.id, ...doc.data() });
+                            });
+                            
+                            // Sort by timestamp (oldest first)
+                            this.newOrders = orders.sort((a, b) => {
+                                const aTime = a.createdAt ? a.createdAt.toMillis() : 0;
+                                const bTime = b.createdAt ? b.createdAt.toMillis() : 0;
+                                return aTime - bTime;
+                            });
+
+                            this.loading = false;
+                            console.log("Orders updated:", this.newOrders.length);
+                        }, (error) => {
+                            console.error("Error with snapshot listener:", error);
+                            this.showMessage("Error fetching orders. Retrying...");
+                            this.loading = false;
+                        });
+                    } catch (error) {
+                        console.error("Error creating query:", error);
+                        this.showMessage("Failed to query orders.");
+                        this.loading = false;
+                    }
+                },
+                async completeOrder(orderId) {
+                    if (!db) {
+                        this.showMessage("Database connection not established.");
+                        return;
+                    }
+                    try {
+                        const orderRef = doc(db, ordersCollectionPath, orderId);
+                        await updateDoc(orderRef, {
+                            status: 'completed'
+                        });
+                        this.showMessage("Order marked as complete!");
+                    } catch (error) {
+                        console.error("Error completing order:", error);
+                        this.showMessage("Could not update order. Please try again.");
+                    }
+                },
+                showMessage(msg) {
+                    this.message = msg;
+                    setTimeout(() => {
+                        this.message = '';
+                    }, 3000);
+                }
+            },
+            beforeUnmount() {
+                // Clean up the listener when the component is destroyed
+                if (unsubscribeOrders) {
+                    unsubscribeOrders();
+                }
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>

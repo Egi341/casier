@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Coffee Shop - Cashier</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .modal-backdrop {
+            background-color: rgba(0, 0, 0, 0.5);
+        }
+        [v-cloak] { display: none; }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen">
+
+    <div id="app" v-cloak class="flex flex-col md:flex-row min-h-screen">
+        
+        <!-- Login Screen -->
+        <div v-if="!serverName" class="fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center z-50">
+            <div class="bg-white p-8 rounded-lg shadow-xl w-full max-w-sm">
+                <h2 class="text-2xl font-bold mb-6 text-center text-gray-800">Staff Login</h2>
+                <form @submit.prevent="login">
+                    <div class="mb-4">
+                        <label for="serverName" class="block text-sm font-medium text-gray-700 mb-2">Enter your name:</label>
+                        <input type="text" id="serverName" v-model="tempServerName" class="w-full px-4 py-2 border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="e.g., Alex" required>
+                    </div>
+                    <button type="submit" class="w-full bg-blue-600 text-white py-2 px-4 rounded-lg font-semibold hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition duration-200">
+                        Login
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <!-- Main Content -->
+        <main class="w-full md:w-2/3 p-6">
+            <header class="mb-6 flex justify-between items-center">
+                <h1 class="text-3xl font-bold text-gray-900">Place New Order</h1>
+                <div class="text-right">
+                    <p class="text-sm text-gray-600">Server:</p>
+                    <p class="text-lg font-semibold text-blue-600">{{ serverName }}</p>
+                </div>
+            </header>
+
+            <!-- Menu Grid -->
+            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                <button v-for="item in menu" :key="item.name" @click="selectItem(item)" class="bg-white p-4 rounded-lg shadow-md hover:shadow-lg transition-shadow duration-200 text-left h-32 flex flex-col justify-between">
+                    <span class="text-lg font-semibold text-gray-800">{{ item.name }}</span>
+                    <span v-if="item.needsMilk" class="text-sm text-blue-500">Requires Milk</span>
+                </button>
+            </div>
+        </main>
+
+        <!-- Order Sidebar -->
+        <aside class="w-full md:w-1/3 bg-white p-6 shadow-lg border-l border-gray-200 flex flex-col">
+            <h2 class="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">Current Order</h2>
+            
+            <div v-if="currentOrder.items.length === 0" class="flex-grow flex items-center justify-center">
+                <p class="text-gray-500">No items added yet.</p>
+            </div>
+
+            <div v-else class="flex-grow space-y-3 overflow-y-auto">
+                <div v-for="(item, index) in currentOrder.items" :key="index" class="bg-gray-50 p-3 rounded-lg flex justify-between items-center shadow-sm">
+                    <div>
+                        <p class="font-semibold text-gray-900">{{ item.name }}</p>
+                        <p v-if="item.milk" class="text-sm text-gray-600">{{ item.milk }}</p>
+                    </div>
+                    <button @click="removeItem(index)" class="text-red-500 hover:text-red-700 font-medium text-sm">
+                        Remove
+                    </button>
+                </div>
+            </div>
+
+            <div class="mt-6">
+                <button @click="promptForTable" :disabled="currentOrder.items.length === 0 || loading" class="w-full bg-green-600 text-white py-3 px-4 rounded-lg font-semibold hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-opacity-50 transition duration-200 disabled:opacity-50 disabled:cursor-not-allowed">
+                    {{ loading ? 'Placing Order...' : 'Place Order' }}
+                </button>
+            </div>
+        </aside>
+
+        <!-- Milk Selection Modal -->
+        <div v-if="showMilkModal" class="fixed inset-0 modal-backdrop flex items-center justify-center z-40">
+            <div class="bg-white p-6 rounded-lg shadow-xl w-full max-w-md">
+                <h3 class="text-xl font-semibold mb-4">Select Milk for {{ selectedItem.name }}</h3>
+                <div class="grid grid-cols-2 gap-3">
+                    <button v-for="milk in milkOptions" :key="milk" @click="addMilkItem(milk)" class="w-full p-4 border rounded-lg hover:bg-gray-100 transition duration-150">
+                        {{ milk }}
+                    </button>
+                </div>
+                <button @click="showMilkModal = false" class="mt-6 w-full text-gray-600 hover:text-gray-800 text-sm">
+                    Cancel
+                </button>
+            </div>
+        </div>
+
+        <!-- Table Number Modal -->
+        <div v-if="showTableModal" class="fixed inset-0 modal-backdrop flex items-center justify-center z-40">
+            <div class="bg-white p-8 rounded-lg shadow-xl w-full max-w-sm">
+                <h3 class="text-xl font-semibold mb-6 text-gray-800">Enter Table Number</h3>
+                <form @submit.prevent="submitOrder">
+                    <div class="mb-4">
+                        <label for="tableNumber" class="block text-sm font-medium text-gray-700 mb-2">Table Number:</label>
+                        <input type="text" id="tableNumber" v-model="currentOrder.tableNumber" class="w-full px-4 py-2 border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="e.g., 5" required>
+                    </div>
+                    <div class="flex gap-3">
+                        <button type="button" @click="showTableModal = false" class="w-1/2 bg-gray-300 text-gray-800 py-2 px-4 rounded-lg font-semibold hover:bg-gray-400 transition duration-200">
+                            Cancel
+                        </button>
+                        <button type="submit" class="w-1/2 bg-green-600 text-white py-2 px-4 rounded-lg font-semibold hover:bg-green-700 transition duration-200">
+                            Submit
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Message Modal -->
+        <div v-if="message" class="fixed bottom-5 left-1/2 -translate-x-1/2 bg-gray-900 text-white py-3 px-6 rounded-lg shadow-lg z-50">
+            <p>{{ message }}</p>
+        </div>
+
+    </div>
+
+    <script src="https://unpkg.com/vue@3"></script>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, setPersistence, inMemoryPersistence } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, serverTimestamp, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- Firebase Config ---
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        
+        // --- Firebase Services ---
+        let app, auth, db;
+        try {
+            app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
+            setLogLevel('Debug');
+            await setPersistence(auth, inMemoryPersistence);
+        } catch (e) {
+            console.error("Firebase initialization error:", e);
+        }
+        
+        const ordersCollectionPath = `/artifacts/${appId}/public/data/orders`;
+
+        Vue.createApp({
+            data() {
+                return {
+                    serverName: '',
+                    tempServerName: '',
+                    menu: [
+                        { name: 'Americano', needsMilk: false },
+                        { name: 'Café Crema', needsMilk: false },
+                        { name: 'Café au Lait', needsMilk: true },
+                        { name: 'Espresso', needsMilk: false },
+                        { name: 'Double Espresso', needsMilk: false },
+                        { name: 'Espresso Macchiato', needsMilk: true },
+                        { name: 'Double Macchiato', needsMilk: true },
+                        { name: 'Latte Macchiato', needsMilk: true },
+                        { name: 'Hot Chocolate', needsMilk: true },
+                    ],
+                    milkOptions: ['Regular Milk', 'Oat Milk', 'Soy Milk', 'Lactose-Free Milk'],
+                    currentOrder: {
+                        items: [],
+                        tableNumber: '',
+                    },
+                    selectedItem: null,
+                    showMilkModal: false,
+                    showTableModal: false,
+                    loading: false,
+                    message: '',
+                    userId: null
+                };
+            },
+            async mounted() {
+                await this.handleAuth();
+            },
+            methods: {
+                async handleAuth() {
+                    if (!auth) {
+                        this.showMessage("Firebase auth not initialized.");
+                        return;
+                    }
+                    try {
+                        if (initialAuthToken) {
+                            await signInWithCustomToken(auth, initialAuthToken);
+                        } else {
+                            await signInAnonymously(auth);
+                        }
+                        this.userId = auth.currentUser.uid;
+                        console.log("Authenticated User ID:", this.userId);
+                    } catch (error) {
+                        console.error("Authentication Error:", error);
+                        this.showMessage("Authentication failed. Please refresh.");
+                    }
+                },
+                login() {
+                    if (this.tempServerName.trim()) {
+                        this.serverName = this.tempServerName.trim();
+                    }
+                },
+                selectItem(item) {
+                    if (item.needsMilk) {
+                        this.selectedItem = item;
+                        this.showMilkModal = true;
+                    } else {
+                        this.currentOrder.items.push({ name: item.name, milk: null });
+                    }
+                },
+                addMilkItem(milk) {
+                    this.currentOrder.items.push({ name: this.selectedItem.name, milk: milk });
+                    this.showMilkModal = false;
+                    this.selectedItem = null;
+                },
+                removeItem(index) {
+                    this.currentOrder.items.splice(index, 1);
+                },
+                promptForTable() {
+                    if (this.currentOrder.items.length > 0) {
+                        this.showTableModal = true;
+                    }
+                },
+                async submitOrder() {
+                    if (!db) {
+                        this.showMessage("Database connection not established.");
+                        return;
+                    }
+                    if (!this.currentOrder.tableNumber.trim()) {
+                        this.showMessage("Please enter a table number.");
+                        return;
+                    }
+
+                    this.loading = true;
+                    this.showTableModal = false;
+
+                    try {
+                        const ordersCol = collection(db, ordersCollectionPath);
+                        await addDoc(ordersCol, {
+                            serverName: this.serverName,
+                            tableNumber: this.currentOrder.tableNumber,
+                            items: this.currentOrder.items,
+                            status: 'new',
+                            createdAt: serverTimestamp()
+                        });
+                        
+                        this.showMessage("Order placed successfully!");
+                        this.resetOrder();
+                    } catch (error) {
+                        console.error("Error placing order:", error);
+                        this.showMessage("Error placing order. Please try again.");
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+                resetOrder() {
+                    this.currentOrder = {
+                        items: [],
+                        tableNumber: '',
+                    };
+                },
+                showMessage(msg) {
+                    this.message = msg;
+                    setTimeout(() => {
+                        this.message = '';
+                    }, 3000);
+                }
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
